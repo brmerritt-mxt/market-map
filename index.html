@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#2563eb" />
+  <title>USA Sales Regions Map Editor</title>
+  <link rel="manifest" href="./manifest.json" />
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --panel: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    header {
+      background: var(--panel); border-bottom: 1px solid var(--border); padding: 10px 18px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #dbeafe; color: #1e40af; font-weight: 600; }
+    .badge.offline { background: #fef3c7; color: #92400e; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button {
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      padding: 7px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px; transition: 0.15s;
+    }
+    button:hover { background: #f1f5f9; }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    button.primary:hover { background: var(--primary-hover); }
+    button.danger { color: var(--danger); }
+    .main { display: flex; flex: 1; overflow: hidden; }
+    aside {
+      width: 340px; background: var(--panel); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; overflow-y: auto; padding: 14px; gap: 12px;
+    }
+    .section-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 700; }
+    .region-card {
+      border: 2px solid var(--border); border-radius: 10px; padding: 10px; cursor: pointer;
+      transition: 0.15s; background: #fff;
+    }
+    .region-card.active { border-color: var(--primary); background: #eff6ff; }
+    .region-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .region-row input[type="color"] { width: 28px; height: 28px; border: none; background: none; cursor: pointer; padding: 0; }
+    .region-row input[type="text"] {
+      flex: 1; border: 1px solid transparent; background: transparent; font-weight: 600; font-size: 14px; padding: 3px 6px; border-radius: 5px;
+    }
+    .region-row input[type="text"]:focus { border-color: var(--border); background: #fff; outline: none; }
+    .region-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); gap: 6px; }
+    .region-meta input {
+      border: 1px solid var(--border); border-radius: 5px; padding: 3px 6px; font-size: 12px; width: 150px;
+    }
+    .map-area { flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; }
+    svg { width: 100%; height: 100%; max-height: calc(100vh - 70px); }
+    .state { stroke: #ffffff; stroke-width: 1.25px; cursor: pointer; transition: opacity 0.12s; }
+    .state:hover { opacity: 0.82; stroke: #0f172a; stroke-width: 1.8px; }
+    .state-label { font-size: 10px; font-weight: 700; fill: #0f172a; pointer-events: none; text-anchor: middle; dominant-baseline: central; }
+    .tooltip {
+      position: fixed; pointer-events: none; background: #0f172a; color: #fff; padding: 8px 12px;
+      border-radius: 8px; font-size: 12px; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.2); opacity: 0; transition: opacity 0.1s; z-index: 50;
+    }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; background: #0f172a; color: #fff; padding: 10px 16px;
+      border-radius: 8px; font-size: 13px; font-weight: 500; opacity: 0; transform: translateY(10px); transition: 0.2s; z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    dialog {
+      border: 1px solid var(--border); border-radius: 12px; padding: 20px; max-width: 440px; width: 92%;
+      box-shadow: 0 20px 25px -5px rgba(0,0,0,0.15);
+    }
+    dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; font-size: 13px; }
+    .field input { padding: 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+    @media (max-width: 800px) {
+      .main { flex-direction: column-reverse; }
+      aside { width: 100%; height: 42vh; border-right: none; border-top: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>USA Sales Regions</span>
+      <span id="netBadge" class="badge">Online</span>
+    </div>
+    <div class="actions">
+      <button id="installBtn" style="display:none" class="primary">Install App</button>
+      <button id="shareUrlBtn">Copy Share Link</button>
+      <button id="githubSyncBtn">GitHub Team Sync</button>
+      <button id="exportJsonBtn">Export JSON</button>
+      <button id="importJsonBtn">Import JSON</button>
+      <input type="file" id="importFile" accept=".json" style="display:none" />
+      <button id="exportCsvBtn">Export CSV</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <aside>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="section-title">Active Brush (Click States to Paint)</span>
+        <button id="addRegionBtn" class="primary" style="padding:4px 10px;font-size:12px;">+ Region</button>
+      </div>
+      <div id="regionsList"></div>
+    </aside>
+
+    <div class="map-area">
+      <svg id="map" viewBox="0 0 975 610"></svg>
+    </div>
+  </div>
+
+  <div id="tooltip" class="tooltip"></div>
+  <div id="toast" class="toast"></div>
+
+  <!-- GitHub Repo Sync Modal -->
+  <dialog id="ghDialog">
+    <h3 style="margin-top:0">GitHub Team Sync (Zero-Server Backend)</h3>
+    <p style="font-size:13px;color:var(--muted);line-height:1.4;">
+      Save and load <code>territories.json</code> directly from your GitHub repository so everyone on your team shares the same live state.
+    </p>
+    <div class="field">
+      <label>GitHub Owner / Username</label>
+      <input id="ghOwner" placeholder="e.g. acme-sales" />
+    </div>
+    <div class="field">
+      <label>Repository Name</label>
+      <input id="ghRepo" placeholder="e.g. sales-map-pwa" />
+    </div>
+    <div class="field">
+      <label>Branch</label>
+      <input id="ghBranch" value="main" />
+    </div>
+    <div class="field">
+      <label>Personal Access Token (Fine-grained: Contents Read & Write)</label>
+      <input id="ghToken" type="password" placeholder="github_pat_..." />
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
+      <button id="ghCloseBtn">Close</button>
+      <button id="ghPullBtn">Pull from Repo</button>
+      <button id="ghPushBtn" class="primary">Push to Repo</button>
+    </div>
+  </dialog>
+
+  <script>
+    const STATE_ABBR = {
+      "01":"AL","02":"AK","04":"AZ","05":"AR","06":"CA","08":"CO","09":"CT","10":"DE","11":"DC","12":"FL",
+      "13":"GA","15":"HI","16":"ID","17":"IL","18":"IN","19":"IA","20":"KS","21":"KY","22":"LA","23":"ME",
+      "24":"MD","25":"MA","26":"MI","27":"MN","28":"MS","29":"MO","30":"MT","31":"NE","32":"NV","33":"NH",
+      "34":"NJ","35":"NM","36":"NY","37":"NC","38":"ND","39":"OH","40":"OK","41":"OR","42":"PA","44":"RI",
+      "45":"SC","46":"SD","47":"TN","48":"TX","49":"UT","50":"VT","51":"VA","53":"WA","54":"WV","55":"WI","56":"WY"
+    };
+
+    const DEFAULT_STATE = {
+      activeRegionId: "west",
+      regions: [
+        { id: "west", name: "West Territory", color: "#3b82f6", rep: "Alex Rivera" },
+        { id: "central", name: "Central Territory", color: "#10b981", rep: "Jordan Lee" },
+        { id: "east", name: "East Territory", color: "#f59e0b", rep: "Taylor Kim" },
+        { id: "south", name: "South Territory", color: "#8b5cf6", rep: "Morgan Chen" }
+      ],
+      assignments: {
+        CA: "west", OR: "west", WA: "west", NV: "west", AZ: "west", UT: "west", ID: "west", MT: "west", WY: "west", CO: "west", AK: "west", HI: "west",
+        TX: "south", OK: "south", AR: "south", LA: "south", MS: "south", AL: "south", TN: "south", KY: "south", FL: "south", GA: "south", SC: "south", NC: "south",
+        IL: "central", IN: "central", OH: "central", MI: "central", WI: "central", MN: "central", IA: "central", MO: "central", ND: "central", SD: "central", NE: "central", KS: "central",
+        NY: "east", PA: "east", NJ: "east", MA: "east", CT: "east", RI: "east", NH: "east", VT: "east", ME: "east", MD: "east", DE: "east", VA: "east", WV: "east"
+      }
+    };
+
+    let appState = loadInitialState();
+    let deferredPrompt = null;
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      setTimeout(() => t.classList.remove("show"), 2600);
+    }
+
+    function loadInitialState() {
+      // 1. Check URL hash first (#map=...)
+      if (location.hash.startsWith("#map=")) {
+        try {
+          const decoded = JSON.parse(decodeURIComponent(atob(location.hash.slice(5))));
+          localStorage.setItem("usa_sales_map_state", JSON.stringify(decoded));
+          return decoded;
+        } catch (e) { console.warn("Invalid URL state"); }
+      }
+      // 2. Check LocalStorage
+      const saved = localStorage.getItem("usa_sales_map_state");
+      if (saved) {
+        try { return JSON.parse(saved); } catch (e) {}
+      }
+      return structuredClone(DEFAULT_STATE);
+    }
+
+    function saveState() {
+      localStorage.setItem("usa_sales_map_state", JSON.stringify(appState));
+      renderRegions();
+      updateMapColors();
+    }
+
+    function renderRegions() {
+      const container = document.getElementById("regionsList");
+      container.innerHTML = "";
+
+      // Eraser / Unassigned card
+      const unassignedCount = 50 - Object.keys(appState.assignments).length;
+      const eraser = document.createElement("div");
+      eraser.className = "region-card" + (appState.activeRegionId === "unassigned" ? " active" : "");
+      eraser.innerHTML = `
+        <div class="region-row">
+          <span style="display:inline-block;width:22px;height:22px;border-radius:4px;background:#e2e8f0;border:1px solid #94a3b8;"></span>
+          <strong style="font-size:14px;">Unassigned (Eraser)</strong>
+        </div>
+        <div class="region-meta"><span>Click any state to clear</span><span>${unassignedCount} states</span></div>
+      `;
+      eraser.onclick = () => { appState.activeRegionId = "unassigned"; renderRegions(); };
+      container.appendChild(eraser);
+
+      appState.regions.forEach((reg) => {
+        const count = Object.values(appState.assignments).filter((r) => r === reg.id).length;
+        const card = document.createElement("div");
+        card.className = "region-card" + (appState.activeRegionId === reg.id ? " active" : "");
+        card.onclick = (e) => {
+          if (e.target.tagName === "INPUT" || e.target.tagName === "BUTTON") return;
+          appState.activeRegionId = reg.id;
+          renderRegions();
+        };
+
+        card.innerHTML = `
+          <div class="region-row">
+            <input type="color" value="${reg.color}" title="Region Color" />
+            <input type="text" value="${reg.name}" aria-label="Region Name" />
+            <button class="danger" title="Delete Region" style="padding:2px 7px;">×</button>
+          </div>
+          <div class="region-meta">
+            <input type="text" value="${reg.rep || ""}" placeholder="Sales Rep Name" />
+            <span><strong>${count}</strong> states</span>
+          </div>
+        `;
+
+        const [colorInput, nameInput] = card.querySelectorAll(".region-row input");
+        const repInput = card.querySelector(".region-meta input");
+        const delBtn = card.querySelector("button.danger");
+
+        colorInput.oninput = (e) => { reg.color = e.target.value; saveState(); };
+        nameInput.onchange = (e) => { reg.name = e.target.value.trim() || "Unnamed"; saveState(); };
+        repInput.onchange = (e) => { reg.rep = e.target.value.trim(); saveState(); };
+        delBtn.onclick = () => {
+          Object.keys(appState.assignments).forEach((st) => {
+            if (appState.assignments[st] === reg.id) delete appState.assignments[st];
+          });
+          appState.regions = appState.regions.filter((r) => r.id !== reg.id);
+          if (appState.activeRegionId === reg.id) appState.activeRegionId = "unassigned";
+          saveState();
+        };
+
+        container.appendChild(card);
+      });
+    }
+
+    function updateMapColors() {
+      const regionMap = Object.fromEntries(appState.regions.map((r) => [r.id, r]));
+      d3.selectAll(".state").attr("fill", function () {
+        const abbr = this.dataset.abbr;
+        const regId = appState.assignments[abbr];
+        return regId && regionMap[regId] ? regionMap[regId].color : "#e2e8f0";
+      });
+    }
+
+    async function initMap() {
+      const res = await fetch("https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json");
+      const us = await res.json();
+      const states = topojson.feature(us, us.objects.states).features.filter((d) => STATE_ABBR[d.id] && STATE_ABBR[d.id] !== "DC");
+
+      const projection = d3.geoAlbersUsa().scale(1280).translate([487.5, 305]);
+      const path = d3.geoPath().projection(projection);
+      const svg = d3.select("#map");
+      const tooltip = document.getElementById("tooltip");
+
+      svg.selectAll("path")
+        .data(states)
+        .enter()
+        .append("path")
+        .attr("class", "state")
+        .attr("d", path)
+        .attr("data-abbr", (d) => STATE_ABBR[d.id])
+        .on("click", function (event, d) {
+          const abbr = STATE_ABBR[d.id];
+          if (appState.activeRegionId === "unassigned") {
+            delete appState.assignments[abbr];
+          } else {
+            appState.assignments[abbr] = appState.activeRegionId;
+          }
+          saveState();
+        })
+        .on("mousemove", function (event, d) {
+          const abbr = STATE_ABBR[d.id];
+          const regId = appState.assignments[abbr];
+          const reg = appState.regions.find((r) => r.id === regId);
+          tooltip.style.opacity = 1;
+          tooltip.style.left = event.clientX + 14 + "px";
+          tooltip.style.top = event.clientY + 14 + "px";
+          tooltip.innerHTML = `<strong>${d.properties.name} (${abbr})</strong><br/>Region: ${reg ? reg.name : "Unassigned"}<br/>Rep: ${reg && reg.rep ? reg.rep : "—"}`;
+        })
+        .on("mouseleave", () => { tooltip.style.opacity = 0; });
+
+      svg.selectAll("text")
+        .data(states)
+        .enter()
+        .append("text")
+        .attr("class", "state-label")
+        .attr("transform", (d) => {
+          const c = path.centroid(d);
+          return isNaN(c[0]) ? "translate(-100,-100)" : `translate(${c[0]},${c[1]})`;
+        })
+        .text((d) => STATE_ABBR[d.id]);
+
+      updateMapColors();
+    }
+
+    // Toolbar buttons
+    document.getElementById("addRegionBtn").onclick = () => {
+      const id = "reg_" + Date.now().toString(36);
+      const palette = ["#ec4899", "#14b8a6", "#f97316", "#6366f1", "#84cc16"];
+      const color = palette[appState.regions.length % palette.length];
+      appState.regions.push({ id, name: "New Region", color, rep: "" });
+      appState.activeRegionId = id;
+      saveState();
+    };
+
+    document.getElementById("shareUrlBtn").onclick = async () => {
+      const encoded = btoa(encodeURIComponent(JSON.stringify(appState)));
+      const url = `${location.origin}${location.pathname}#map=${encoded}`;
+      history.replaceState(null, "", `#map=${encoded}`);
+      await navigator.clipboard.writeText(url);
+      showToast("Shareable link copied to clipboard!");
+    };
+
+    document.getElementById("exportJsonBtn").onclick = () => {
+      const blob = new Blob([JSON.stringify(appState, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "territories.json";
+      a.click();
+    };
+
+    document.getElementById("importJsonBtn").onclick = () => document.getElementById("importFile").click();
+    document.getElementById("importFile").onchange = (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          appState = JSON.parse(reader.result);
+          saveState();
+          showToast("Imported territories.json!");
+        } catch { showToast("Invalid JSON file."); }
+      };
+      reader.readAsText(file);
+    };
+
+    document.getElementById("exportCsvBtn").onclick = () => {
+      const regMap = Object.fromEntries(appState.regions.map((r) => [r.id, r]));
+      const rows = [["State", "Region", "Sales Rep"]];
+      Object.values(STATE_ABBR).filter((s) => s !== "DC").sort().forEach((st) => {
+        const reg = regMap[appState.assignments[st]];
+        rows.push([st, reg ? reg.name : "Unassigned", reg ? reg.rep : ""]);
+      });
+      const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      a.download = "sales-territories.csv";
+      a.click();
+    };
+
+    // GitHub API Team Sync
+    const ghDialog = document.getElementById("ghDialog");
+    document.getElementById("githubSyncBtn").onclick = () => {
+      const cfg = JSON.parse(localStorage.getItem("gh_sync_cfg") || "{}");
+      if (cfg.owner) document.getElementById("ghOwner").value = cfg.owner;
+      if (cfg.repo) document.getElementById("ghRepo").value = cfg.repo;
+      if (cfg.branch) document.getElementById("ghBranch").value = cfg.branch;
+      if (cfg.token) document.getElementById("ghToken").value = cfg.token;
+      ghDialog.showModal();
+    };
+    document.getElementById("ghCloseBtn").onclick = () => ghDialog.close();
+
+    function getGhCfg() {
+      const cfg = {
+        owner: document.getElementById("ghOwner").value.trim(),
+        repo: document.getElementById("ghRepo").value.trim(),
+        branch: document.getElementById("ghBranch").value.trim() || "main",
+        token: document.getElementById("ghToken").value.trim()
+      };
+      localStorage.setItem("gh_sync_cfg", JSON.stringify(cfg));
+      return cfg;
+    }
+
+    document.getElementById("ghPullBtn").onclick = async () => {
+      const { owner, repo, branch, token } = getGhCfg();
+      if (!owner || !repo) return showToast("Enter owner and repo.");
+      try {
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
+        const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/territories.json?ref=${branch}`, { headers });
+        if (!res.ok) throw new Error("Not found");
+        const data = await res.json();
+        appState = JSON.parse(atob(data.content));
+        saveState();
+        ghDialog.close();
+        showToast("Pulled latest territories.json from GitHub!");
+      } catch (e) { showToast("Could not pull territories.json from repo."); }
+    };
+
+    document.getElementById("ghPushBtn").onclick = async () => {
+      const { owner, repo, branch, token } = getGhCfg();
+      if (!owner || !repo || !token) return showToast("Owner, repo, and token are required to push.");
+      const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/territories.json`;
+      const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+      try {
+        let sha;
+        const existing = await fetch(`${apiUrl}?ref=${branch}`, { headers });
+        if (existing.ok) sha = (await existing.json()).sha;
+
+        const body = {
+          message: "Update sales territories via PWA",
+          content: btoa(unescape(encodeURIComponent(JSON.stringify(appState, null, 2)))),
+          branch,
+          ...(sha ? { sha } : {})
+        };
+        const putRes = await fetch(apiUrl, { method: "PUT", headers, body: JSON.stringify(body) });
+        if (!putRes.ok) throw new Error("Push failed");
+        ghDialog.close();
+        showToast("Saved territories.json to GitHub!");
+      } catch (e) { showToast("Push failed — check repo & token permissions."); }
+    };
+
+    // PWA Service Worker & Install Prompt
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(console.error);
+    }
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      document.getElementById("installBtn").style.display = "inline-flex";
+    });
+    document.getElementById("installBtn").onclick = async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      document.getElementById("installBtn").style.display = "none";
+    };
+
+    // Online/Offline status indicator
+    function updateOnlineStatus() {
+      const b = document.getElementById("netBadge");
+      b.textContent = navigator.onLine ? "Online" : "Offline Ready";
+      b.className = navigator.onLine ? "badge" : "badge offline";
+    }
+    window.addEventListener("online", updateOnlineStatus);
+    window.addEventListener("offline", updateOnlineStatus);
+
+    updateOnlineStatus();
+    renderRegions();
+    initMap();
+  </script>
+</body>
+</html>
